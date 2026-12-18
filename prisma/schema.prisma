@@ -1,0 +1,341 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────── Enums ─────────
+enum SubmissionStatus {
+  NEW
+  REVIEWED
+  CONVERTED
+  ARCHIVED
+}
+
+enum ProposalStatus {
+  DRAFT
+  SENT
+  VIEWED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  OVERDUE
+  VOID
+}
+
+enum PaymentKind {
+  DEPOSIT
+  BALANCE
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCESS
+  FAILED
+  ABANDONED
+}
+
+enum AutomationStatus {
+  SCHEDULED
+  SENT
+  CANCELLED
+  FAILED
+}
+
+// ───────── Owner (you now, subscribers later) ─────────
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  name           String
+  emailVerified  Boolean  @default(false)
+  image          String?
+  businessName   String?
+  slug           String?  @unique
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  telegramChatId String?
+  notifyEmail    Boolean  @default(true)
+  notifyTelegram Boolean  @default(true)
+  publicEmail    String?
+  secondaryEmail String?
+
+  sessions Session[]
+  accounts Account[]
+
+  clients     Client[]
+  submissions OnboardingSubmission[]
+  proposals   Proposal[]
+  invoices    Invoice[]
+  payments    Payment[]
+  automations AutomationRun[]
+  feedback    Feedback[]
+}
+
+// ───────── Better Auth ─────────
+model Session {
+  id        String   @id @default(cuid())
+  expiresAt DateTime
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id @default(cuid())
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+// ───────── Clients ─────────
+model Client {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  email     String
+  company   String?
+  country   String?
+  currency  String   @default("USD")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  submissions OnboardingSubmission[]
+  proposals   Proposal[]
+  invoices    Invoice[]
+
+  @@unique([userId, email])
+  @@index([userId])
+}
+
+// ───────── Onboarding form ─────────
+model OnboardingSubmission {
+  id       String           @id @default(cuid())
+  userId   String
+  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId String?
+  client   Client?          @relation(fields: [clientId], references: [id])
+  status   SubmissionStatus @default(NEW)
+
+  name        String
+  email       String
+  company     String?
+  country     String?
+  currency    String  @default("USD")
+  websiteUrl  String?
+  budgetRange String?
+  timeline    String?
+
+  answers Json
+
+  proposal  Proposal?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([userId, status])
+}
+
+// ───────── Proposals ─────────
+model Proposal {
+  id           String                @id @default(cuid())
+  userId       String
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId     String
+  client       Client                @relation(fields: [clientId], references: [id])
+  submissionId String?               @unique
+  submission   OnboardingSubmission? @relation(fields: [submissionId], references: [id])
+
+  token   String         @unique
+  title   String
+  summary String?
+  status  ProposalStatus @default(DRAFT)
+  content Json           @default("{}")
+
+  currency       String
+  totalMinor     Int
+  depositPercent Int    @default(50)
+
+  validUntil DateTime?
+  sentAt     DateTime?
+  viewedAt   DateTime?
+  acceptedAt DateTime?
+  declinedAt DateTime?
+
+  items         ProposalItem[]
+  payments      Payment[]
+  invoices      Invoice[]
+  declineReason DeclineReason?
+  automations   AutomationRun[]
+  feedback      Feedback?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([clientId])
+}
+
+model ProposalItem {
+  id          String   @id @default(cuid())
+  proposalId  String
+  proposal    Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Int      @default(1)
+  unitMinor   Int
+  position    Int      @default(0)
+
+  @@index([proposalId])
+}
+
+model DeclineReason {
+  id         String   @id @default(cuid())
+  proposalId String   @unique
+  proposal   Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  category   String?
+  reason     String
+  createdAt  DateTime @default(now())
+}
+
+// ───────── Invoices ─────────
+model Invoice {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId   String
+  client     Client   @relation(fields: [clientId], references: [id])
+  proposalId String
+  proposal   Proposal @relation(fields: [proposalId], references: [id])
+
+  number String
+  token  String        @unique
+  kind   PaymentKind
+  status InvoiceStatus @default(DRAFT)
+
+  currency    String
+  amountMinor Int
+  dueDate     DateTime?
+  sentAt      DateTime?
+  paidAt      DateTime?
+
+  payments    Payment[]
+  automations AutomationRun[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, number])
+  @@index([userId, status])
+  @@index([proposalId])
+}
+
+// ───────── Payments (Paystack) ─────────
+model Payment {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  proposalId String
+  proposal   Proposal @relation(fields: [proposalId], references: [id])
+  invoiceId  String?
+  invoice    Invoice? @relation(fields: [invoiceId], references: [id])
+
+  kind   PaymentKind
+  status PaymentStatus @default(PENDING)
+
+  // What the client saw
+  currency    String
+  amountMinor Int
+
+  // What Paystack charged (NGN, kobo)
+  ngnAmountMinor Int
+  fxRate         Decimal  @db.Decimal(18, 6)
+  fxRateSource   String
+  fxRateAt       DateTime
+
+  paystackReference  String    @unique
+  paystackAccessCode String?
+  channel            String?
+  paidAt             DateTime?
+  rawEvent           Json?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([proposalId])
+}
+
+// ───────── Automations / reminders ─────────
+model AutomationRun {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  proposalId String?
+  proposal   Proposal? @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  invoiceId  String?
+  invoice    Invoice?  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  type        String
+  dedupeKey   String           @unique // e.g. "proposal:<id>:reminder_1"
+  status      AutomationStatus @default(SCHEDULED)
+  scheduledAt DateTime
+  sentAt      DateTime?
+  error       String?
+
+  createdAt DateTime @default(now())
+
+  @@index([status, scheduledAt])
+}
+
+// ───────── Feedback ─────────
+model Feedback {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  proposalId String   @unique
+  proposal   Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  token       String    @unique
+  rating      Int?
+  comment     String?
+  canPublish  Boolean   @default(false)
+  requestedAt DateTime  @default(now())
+  submittedAt DateTime?
+}

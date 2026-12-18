@@ -1,0 +1,182 @@
+import { notFound } from "next/navigation";
+import { db } from "@/lib/db";
+import { formatMoney } from "@/lib/money";
+import { invoiceDisplayStatus } from "@/lib/invoice";
+import { contactEmails } from "@/lib/contact";
+
+export const instant = false;
+
+export const metadata = { title: "Invoice", robots: { index: false, follow: false } };
+
+const dateLong = (d: Date) =>
+  d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+const BADGE: Record<string, string> = {
+  DUE: "border-gray-300 text-gray-700",
+  OVERDUE: "border-red-300 bg-red-50 text-red-700",
+  PAID: "border-green-300 bg-green-50 text-green-800",
+  VOID: "border-gray-300 bg-gray-100 text-gray-500",
+  DRAFT: "border-gray-300 text-gray-500",
+};
+
+export default async function PublicInvoicePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ token: string }>;
+  searchParams: Promise<{ error?: string }>;
+}) {
+  const { token } = await params;
+  const { error } = await searchParams;
+
+  const inv = await db.invoice.findUnique({
+    where: { token },
+    include: {
+      client: true,
+      user: {
+        select: {
+          email: true,
+          publicEmail: true,
+          secondaryEmail: true,
+          businessName: true,
+          name: true,
+        },
+      },
+      proposal: true,
+      payments: { where: { status: "SUCCESS" }, orderBy: { paidAt: "desc" }, take: 1 },
+    },
+  });
+  if (!inv || inv.status === "DRAFT") notFound();
+
+  const status = invoiceDisplayStatus(inv.status, inv.dueDate);
+  const money = (n: number) => formatMoney(n, inv.currency);
+  const paid = inv.payments[0];
+  const business = inv.user.businessName || inv.user.name;
+  const emails = contactEmails(inv.user);
+  const depositPart = inv.proposal.totalMinor - inv.amountMinor;
+  const payable = status === "DUE" || status === "OVERDUE";
+
+  return (
+    <main className="mx-auto max-w-2xl px-6 py-10 text-gray-900">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="text-sm uppercase tracking-wide text-gray-500">Invoice</p>
+          <h1 className="mt-1 text-3xl font-semibold">{inv.number}</h1>
+        </div>
+        <span className={`rounded-full border px-3 py-1 text-xs font-medium ${BADGE[status]}`}>
+          {status === "DUE" ? "Due" : status[0] + status.slice(1).toLowerCase()}
+        </span>
+      </div>
+
+      <div className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
+        <div>
+          <p className="text-gray-500">From</p>
+          <p className="font-medium">{business}</p>
+          {emails.map((e) => (
+            <p key={e}>
+              <a href={`mailto:${e}`} className="underline">
+                {e}
+              </a>
+            </p>
+          ))}
+        </div>
+        <div>
+          <p className="text-gray-500">Billed to</p>
+          <p className="font-medium">{inv.client.name}</p>
+          <p>{inv.client.email}</p>
+        </div>
+        <div>
+          <p className="text-gray-500">Issued</p>
+          <p>{dateLong(inv.sentAt ?? inv.createdAt)}</p>
+        </div>
+        <div>
+          <p className="text-gray-500">Due</p>
+          <p>{inv.dueDate ? dateLong(inv.dueDate) : "On receipt"}</p>
+        </div>
+      </div>
+
+      <section className="mt-8">
+        <h2 className="mb-3 border-b pb-2 text-lg font-semibold">{inv.proposal.title}</h2>
+        <table className="w-full text-sm">
+          <tbody>
+            <tr className="border-b">
+              <td className="py-3">Project total</td>
+              <td className="py-3 text-right">{money(inv.proposal.totalMinor)}</td>
+            </tr>
+            <tr className="border-b">
+              <td className="py-3">Deposit already paid ({inv.proposal.depositPercent}%)</td>
+              <td className="py-3 text-right">−{money(depositPart)}</td>
+            </tr>
+            <tr>
+              <td className="pt-4 font-semibold">Balance due</td>
+              <td className="pt-4 text-right text-xl font-semibold">{money(inv.amountMinor)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      {status === "PAID" && (
+        <div className="mt-8 rounded-lg border border-green-200 bg-green-50 p-5">
+          <p className="font-medium text-green-800">Paid in full. Thank you!</p>
+          <p className="mt-1 text-sm text-gray-700">
+            {inv.paidAt ? `Received on ${dateLong(inv.paidAt)}. ` : ""}
+            {paid && paid.currency !== "NGN"
+              ? `Charged as ${formatMoney(paid.ngnAmountMinor, "NGN")} through Paystack.`
+              : ""}
+          </p>
+        </div>
+      )}
+
+      {status === "VOID" && (
+        <div className="mt-8 rounded-lg border bg-gray-50 p-5 text-sm text-gray-700">
+          This invoice has been cancelled. Please contact {business} at {emails.join(" or ")} if you
+          have any questions.
+        </div>
+      )}
+
+      {payable && (
+        <div className="mt-8 rounded-lg border p-5">
+          {status === "OVERDUE" && (
+            <p className="mb-3 text-sm font-medium text-red-700">
+              This invoice is past its due date. You can still pay it below.
+            </p>
+          )}
+          {error && (
+            <p className="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700">
+              We couldn&apos;t start the payment just now. Please try again in a moment, or contact{" "}
+              {emails.join(" or ")}.
+            </p>
+          )}
+          {process.env.NODE_ENV !== "production" && error && error !== "1" && (
+            <p className="mb-3 break-words rounded-md bg-yellow-50 p-3 text-xs text-gray-700">
+              Debug (local only): {error}
+            </p>
+          )}
+
+          <form method="post" action={`/i/${token}/pay`}>
+            <button className="rounded-md bg-black px-5 py-3 text-white">
+              Pay {money(inv.amountMinor)} securely
+            </button>
+          </form>
+
+          <p className="mt-3 text-xs text-gray-500">
+            You will be taken to Paystack&apos;s secure checkout. Card payments (including virtual
+            cards) and the other options Paystack offers appear there.
+            {inv.currency !== "NGN" &&
+              " Payments are processed in Nigerian naira at the current exchange rate, and the checkout shows the exact naira amount before you confirm."}
+          </p>
+        </div>
+      )}
+
+      {inv.currency !== "NGN" && (
+        <p className="mt-4 text-xs text-gray-400">
+          Exchange rates by{" "}
+          <a href="https://www.exchangerate-api.com" className="underline">
+            Exchange Rate API
+          </a>
+          .
+        </p>
+      )}
+    </main>
+  );
+}
