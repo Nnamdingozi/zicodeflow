@@ -1,8 +1,6 @@
 import { recordPaymentSuccess } from "@/server/services/payments";
 import { verifyLegacySignature, verifyPaystackSignature } from "@/lib/paystack-signature";
 
-export const runtime = "nodejs";
-
 export async function POST(req: Request) {
   // The signature covers the exact bytes Paystack sent, so read the raw body before any JSON parsing.
   const raw = Buffer.from(await req.arrayBuffer());
