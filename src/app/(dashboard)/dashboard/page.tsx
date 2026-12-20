@@ -4,6 +4,7 @@ import { requireUser } from "@/lib/session";
 import { formatMoney } from "@/lib/money";
 import { invoiceDisplayStatus } from "@/lib/invoice";
 import { SignOutButton } from "@/components/sign-out-button";
+import { ensureProfile } from "@/server/services/profile";
 
 export const instant = false;
 
@@ -14,7 +15,7 @@ export default async function DashboardPage() {
   const user = await requireUser();
 
   const [owner, submissions, proposals, invoices] = await Promise.all([
-    db.user.findUnique({ where: { id: user.id }, select: { slug: true } }),
+    ensureProfile(user.id),
     db.onboardingSubmission.findMany({
       where: { userId: user.id },
       orderBy: { createdAt: "desc" },
