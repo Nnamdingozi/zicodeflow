@@ -5,6 +5,7 @@ import { formatMoney } from "@/lib/money";
 import { invoiceDisplayStatus } from "@/lib/invoice";
 import { SignOutButton } from "@/components/sign-out-button";
 import { ensureProfile } from "@/server/services/profile";
+import { RemindersPreview } from "@/components/reminders-preview";
 
 export const instant = false;
 
@@ -76,6 +77,15 @@ export default async function DashboardPage() {
           <p className="mt-1 break-all text-gray-600">{formLink}</p>
         </div>
       )}
+
+<div className="mt-6 rounded-lg border p-4 text-sm">
+        <p className="font-medium">Automatic reminders</p>
+        <p className="mt-1 text-xs text-gray-500">
+          Sent to clients once a day around 9 am for unopened proposals, unpaid deposits and unpaid
+          invoices. Preview what is due before it goes out.
+        </p>
+        <RemindersPreview />
+      </div>
 
       <h2 className="mt-10 text-lg font-semibold">Onboarding submissions</h2>
       {submissions.length === 0 ? (
