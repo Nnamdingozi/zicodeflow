@@ -8,7 +8,7 @@ const clean = (u?: string) => (u ?? "").trim().replace(/\/+$/, "");
 
 const siteUrl = clean(process.env.BETTER_AUTH_URL) || clean(process.env.APP_URL);
 
-const trustedOrigins = Array.from(
+export const trustedOrigins = Array.from(
   new Set(
     [
       clean(process.env.BETTER_AUTH_URL),
