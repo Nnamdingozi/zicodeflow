@@ -6,15 +6,26 @@ import { formatMoney, fromMinor, splitDeposit } from "@/lib/money";
 import { invoiceDisplayStatus } from "@/lib/invoice";
 import { markProposalSent } from "@/server/actions/proposals";
 import { createBalanceInvoice, voidInvoice } from "@/server/actions/invoices";
+import { emailInvoice, emailProposal } from "@/server/actions/send-client";
 import { ProposalView } from "@/components/proposal/proposal-view";
 import { FeeEditor } from "@/components/proposal/fee-editor";
 import { CopyLinkButton } from "@/components/copy-link-button";
+import { SendEmailButton } from "@/components/send-email-button";
 import type { ProposalContent } from "@/lib/proposal/content";
 
 export const instant = false;
 
 const dateLong = (d: Date) =>
   d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+const STATUS_LABEL: Record<string, string> = {
+  DRAFT: "Draft (not live)",
+  SENT: "Published",
+  VIEWED: "Viewed by client",
+  ACCEPTED: "Accepted",
+  DECLINED: "Declined",
+  EXPIRED: "Expired",
+};
 
 export default async function ProposalPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
@@ -32,12 +43,28 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
   });
   if (!p) notFound();
 
+  // const baseUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
   const mainFee = p.items[0] ? fromMinor(p.items[0].unitMinor, p.currency) : 0;
   const isDraft = p.status === "DRAFT";
   const depositPaid = p.payments.find((x) => x.kind === "DEPOSIT" && x.status === "SUCCESS");
   const depositPending = p.payments.find((x) => x.kind === "DEPOSIT" && x.status === "PENDING");
   const { balance } = splitDeposit(p.totalMinor, p.depositPercent);
   const activeInvoice = p.invoices.find((i) => i.kind === "BALANCE" && i.status !== "VOID");
+
+  const [proposalEmail, invoiceEmail] = await Promise.all([
+    db.automationRun.findFirst({
+      where: { proposalId: p.id, type: "proposal_email", status: "SENT" },
+      orderBy: { sentAt: "desc" },
+      select: { sentAt: true },
+    }),
+    activeInvoice
+      ? db.automationRun.findFirst({
+          where: { invoiceId: activeInvoice.id, type: "invoice_email", status: "SENT" },
+          orderBy: { sentAt: "desc" },
+          select: { sentAt: true },
+        })
+      : Promise.resolve(null),
+  ]);
 
   return (
     <div>
@@ -48,8 +75,10 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
               Back to dashboard
             </Link>
             <div className="flex items-center gap-2">
-              <span className="rounded-full border px-2 py-0.5 text-xs">{p.status}</span>
-              <CopyLinkButton token={p.token} />
+              <span className="rounded-full border px-2 py-0.5 text-xs">
+                {STATUS_LABEL[p.status] ?? p.status}
+              </span>
+              {!isDraft && <CopyLinkButton token={p.token} />}
             </div>
           </div>
 
@@ -61,25 +90,54 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
                 depositPercent={p.depositPercent}
                 initialAmount={mainFee}
               />
-              <form action={markProposalSent} className="flex flex-wrap items-center gap-3 text-sm">
+              <form
+                action={markProposalSent}
+                className="flex flex-col gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm"
+              >
                 <input type="hidden" name="proposalId" value={p.id} />
-                <button
-                  disabled={p.totalMinor === 0}
-                  className="rounded-md border border-black px-4 py-2 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Mark as sent
-                </button>
-                <span className="text-xs text-gray-500">
-                  {p.totalMinor === 0
-                    ? "Save a fee first. The link goes live when you mark the proposal as sent."
-                    : "The link goes live when you mark the proposal as sent."}
-                </span>
+                <p className="font-medium">
+                  This proposal is a draft. Your client can&apos;t open it yet.
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    disabled={p.totalMinor === 0}
+                    className="rounded-md border border-black px-4 py-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Publish without emailing
+                  </button>
+                  <span className="text-xs text-gray-600">
+                    {p.totalMinor === 0
+                      ? "Save a fee first."
+                      : "Makes the link live so you can send it yourself with Copy link."}
+                  </span>
+                </div>
               </form>
             </>
           ) : (
             <p className="text-xs text-gray-500">
-              The link is live. Send it to {p.client.name} using Copy link.
+              Published. Use Copy link, or email it below.
             </p>
+          )}
+
+          {(isDraft || p.status === "SENT" || p.status === "VIEWED") && p.totalMinor > 0 && (
+            <div className="rounded-md border bg-white p-3 text-sm">
+              <p className="font-medium">Email to {p.client.name}</p>
+              <p className="mt-1 text-xs text-gray-500">
+                Goes to {p.client.email}.{" "}
+                {proposalEmail?.sentAt
+                  ? `Last emailed ${dateLong(proposalEmail.sentAt)}.`
+                  : "Not emailed yet."}
+              </p>
+              <div className="mt-2">
+                <SendEmailButton
+                  action={emailProposal}
+                  idName="proposalId"
+                  idValue={p.id}
+                  label={isDraft ? "Publish and email proposal" : "Resend email"}
+                  hint={isDraft ? "Publishes the link and emails it from your verified address." : undefined}
+                />
+              </div>
+            </div>
           )}
 
           {p.status === "ACCEPTED" && (
@@ -106,7 +164,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
             <div className="rounded-md border bg-white p-3 text-sm">
               <p className="font-medium">Final payment ({100 - p.depositPercent}%)</p>
               {activeInvoice ? (
-                <div className="mt-2 flex flex-col gap-2">
+                <div className="mt-2 flex flex-col gap-3">
                   <p>
                     Invoice {activeInvoice.number}:{" "}
                     {formatMoney(activeInvoice.amountMinor, activeInvoice.currency)}
@@ -119,7 +177,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
                     {activeInvoice.paidAt ? ` · paid ${dateLong(activeInvoice.paidAt)}` : ""}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <CopyLinkButton token={activeInvoice.token} base="i" />
+                  <CopyLinkButton token={activeInvoice.token} base="i" />
                     {activeInvoice.status !== "PAID" && (
                       <form action={voidInvoice}>
                         <input type="hidden" name="invoiceId" value={activeInvoice.id} />
@@ -129,6 +187,22 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
                       </form>
                     )}
                   </div>
+                  {activeInvoice.status !== "PAID" && (
+                    <div className="flex flex-col gap-1">
+                      <p className="text-xs text-gray-500">
+                        Goes to {p.client.email}.{" "}
+                        {invoiceEmail?.sentAt
+                          ? `Last emailed ${dateLong(invoiceEmail.sentAt)}.`
+                          : "Not emailed yet."}
+                      </p>
+                      <SendEmailButton
+                        action={emailInvoice}
+                        idName="invoiceId"
+                        idValue={activeInvoice.id}
+                        label={invoiceEmail?.sentAt ? "Resend invoice email" : "Email invoice"}
+                      />
+                    </div>
+                  )}
                 </div>
               ) : (
                 <form action={createBalanceInvoice} className="mt-2 flex flex-wrap items-center gap-3">
