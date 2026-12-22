@@ -67,7 +67,15 @@ export default async function DashboardPage() {
     <main className="mx-auto max-w-4xl p-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <SignOutButton />
+        <div className="flex items-center gap-2">
+          <Link
+            href="/dashboard/settings/payments"
+            className="rounded-md border px-3 py-1.5 text-sm hover:bg-gray-100"
+          >
+            Payment settings
+          </Link>
+          <SignOutButton />
+        </div>
       </div>
       <p className="mt-1 text-sm text-gray-500">Signed in as {user.email}</p>
 

@@ -54,6 +54,7 @@ async function startCheckout(a: CheckoutArgs): Promise<string> {
     fx = { rate: q.rate, source: q.source, at: q.at };
   } else {
     chargeCurrency = a.currency;
+    ngnAmountMinor = a.currency === "NGN" ? a.amountMinor : 0;
     if (a.amountMinor <= 0 || a.amountMinor > MAX_KOBO) throw new Error("Amount is out of range");
   }
 
@@ -246,7 +247,8 @@ export async function recordPaymentSuccess(f: PaymentFacts): Promise<RecordResul
 
   // What we asked the provider to charge: naira for Paystack, the client's own currency for direct charges.
   const expectedCurrency = pay.chargeCurrency;
-  const expectedAmount = expectedCurrency === "NGN" ? pay.ngnAmountMinor : pay.amountMinor;
+  // Charged in the client's own currency: the quoted amount. Converted to naira: the naira amount.
+  const expectedAmount = pay.chargeCurrency === pay.currency ? pay.amountMinor : pay.ngnAmountMinor;
   if (f.currency !== expectedCurrency || f.amount !== expectedAmount) {
     console.error("Payment amount mismatch", {
       reference: f.reference,

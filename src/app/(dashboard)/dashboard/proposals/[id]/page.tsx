@@ -14,6 +14,8 @@ import { SendEmailButton } from "@/components/send-email-button";
 import type { ProposalContent } from "@/lib/proposal/content";
 import { FeedbackPanel } from "@/components/feedback-panel";
 
+import { ManualPaymentPanel } from "@/components/manual-payment-panel";
+
 export const instant = false;
 
 const dateLong = (d: Date) =>
@@ -153,7 +155,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
                     depositPaid.currency !== "NGN" &&
                     ` (charged ${formatMoney(depositPaid.ngnAmountMinor, "NGN")} at ${Number(depositPaid.fxRate).toFixed(2)} NGN per ${depositPaid.currency})`}
                   {depositPaid.channel ? ` via ${depositPaid.channel}` : ""}
-                  {` · ${depositPaid.provider === "flutterwave" ? "Flutterwave" : "Paystack"}`}.
+                  {` · ${depositPaid.provider === "flutterwave" ? "Flutterwave" : depositPaid.provider === "manual" ? "marked received manually" : "Paystack"}`}.
                 </p>
               ) : depositPending ? (
                 <p className="mt-1">Deposit payment started but not completed yet.</p>
@@ -220,6 +222,21 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
                 </form>
               )}
             </div>
+          )}
+
+{p.status === "ACCEPTED" && !depositPaid && (
+            <ManualPaymentPanel
+              proposalId={p.id}
+              invoiceId={null}
+              label={`Received the deposit (${formatMoney(splitDeposit(p.totalMinor, p.depositPercent).deposit, p.currency)}) by bank transfer or stablecoin?`}
+            />
+          )}
+          {p.status === "ACCEPTED" && depositPaid && activeInvoice && activeInvoice.status !== "PAID" && (
+            <ManualPaymentPanel
+              proposalId={p.id}
+              invoiceId={activeInvoice.id}
+              label={`Received the final payment (${formatMoney(activeInvoice.amountMinor, activeInvoice.currency)}) another way?`}
+            />
           )}
 
           {p.status === "DECLINED" && (

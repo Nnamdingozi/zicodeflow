@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const CURRENCIES = ["USD", "GBP", "EUR", "CAD", "AUD", "NGN", "GHS", "KES", "ZAR", "AED"] as const;
+export const CURRENCIES = ["USD", "GBP", "EUR", "AED", "NGN"] as const;
 
 export const PAGE_OPTIONS = [
   "Home",

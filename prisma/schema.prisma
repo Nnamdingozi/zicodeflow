@@ -53,20 +53,22 @@ enum AutomationStatus {
 
 // ───────── Owner (you now, subscribers later) ─────────
 model User {
-  id             String   @id @default(cuid())
-  email          String   @unique
-  name           String
-  emailVerified  Boolean  @default(false)
-  image          String?
-  businessName   String?
-  slug           String?  @unique
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  telegramChatId String?
-  notifyEmail    Boolean  @default(true)
-  notifyTelegram Boolean  @default(true)
-  publicEmail    String?
-  secondaryEmail String?
+  id               String   @id @default(cuid())
+  email            String   @unique
+  name             String
+  emailVerified    Boolean  @default(false)
+  image            String?
+  businessName     String?
+  slug             String?  @unique
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  telegramChatId   String?
+  notifyEmail      Boolean  @default(true)
+  notifyTelegram   Boolean  @default(true)
+  publicEmail      String?
+  secondaryEmail   String?
+  bankInstructions String?
+  cryptoWallets    String?
 
   sessions Session[]
   accounts Account[]

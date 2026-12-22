@@ -1,11 +1,10 @@
 /** Which provider charges a payment in a given client currency. Safe to import anywhere on the server. */
-// Confirm these against the currencies your Flutterwave account can collect.
-export const FLUTTERWAVE_CURRENCIES = ["USD", "GBP", "EUR", "CAD", "GHS", "KES", "ZAR"] as const;
+// Flutterwave handles all of these. Paystack is only a fallback for any other currency.
+export const FLUTTERWAVE_CURRENCIES = ["NGN", "USD", "GBP", "EUR", "AED"] as const;
 
 export type Provider = "paystack" | "flutterwave";
 
 export function providerFor(currency: string): Provider {
-  if (currency === "NGN") return "paystack";
   if (!process.env.FLUTTERWAVE_SECRET_KEY) return "paystack";
   return (FLUTTERWAVE_CURRENCIES as readonly string[]).includes(currency) ? "flutterwave" : "paystack";
 }
@@ -16,5 +15,7 @@ export function chargedInNaira(currency: string) {
 }
 
 export function providerName(p: string) {
-  return p === "flutterwave" ? "Flutterwave" : "Paystack";
+  if (p === "flutterwave") return "Flutterwave";
+  if (p === "manual") return "Manual";
+  return "Paystack";
 }
