@@ -2,11 +2,20 @@
 
 import { useState } from "react";
 
-export function CopyLinkButton({ token, base = "p" }: { token: string; base?: "p" | "i" }) {
+export function CopyLinkButton({
+  token,
+  base = "p",
+  baseUrl,
+}: {
+  token: string;
+  base?: "p" | "i" | "feedback";
+  baseUrl?: string;
+}) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
-    const url = `${window.location.origin}/${base}/${token}`;
+    const origin = baseUrl || window.location.origin;
+    const url = `${origin}/${base}/${token}`;
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);

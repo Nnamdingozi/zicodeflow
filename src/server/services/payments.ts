@@ -2,17 +2,26 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { after } from "next/server";
 import { db } from "@/lib/db";
-import { splitDeposit } from "@/lib/money";
+import { fromMinor, splitDeposit, toMinor } from "@/lib/money";
+import { SUPPORT_DAYS } from "@/lib/invoice";
+import { contactEmails } from "@/lib/contact";
+import { providerFor } from "@/lib/payment-provider";
+import { newToken } from "@/lib/tokens";
 import { convertToNgnMinor, getRateToNgn } from "@/server/services/fx";
-import { initializeTransaction } from "@/server/services/paystack";
-import { notifyDepositPaid } from "@/server/services/notifications";
+import { initializeTransaction, verifyTransaction } from "@/server/services/paystack";
+import { initializeFlutterwave, verifyFlutterwaveByRef } from "@/server/services/flutterwave";
+import { notifyPaymentReceived } from "@/server/services/payment-notifications";
 
+const DAY = 24 * 60 * 60 * 1000;
 const MAX_KOBO = 2_000_000_000; // stays inside the Int column
 
 const appUrl = () => (process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "");
 
-/** Shared by deposits and invoices: converts to naira, records a pending payment, asks Paystack for a checkout URL. */
-async function startCheckout(args: {
+function isUniqueViolation(e: unknown) {
+  return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
+}
+
+type CheckoutArgs = {
   userId: string;
   proposalId: string;
   invoiceId: string | null;
@@ -20,71 +29,112 @@ async function startCheckout(args: {
   currency: string;
   amountMinor: number;
   email: string;
-  callbackPath: string;
-}): Promise<string> {
-  const fx = await getRateToNgn(args.currency);
-  const ngnAmountMinor = convertToNgnMinor(args.amountMinor, args.currency, fx.rate);
-  if (ngnAmountMinor <= 0 || ngnAmountMinor > MAX_KOBO) {
-    throw new Error("Converted amount is out of range");
-  }
+  clientName: string;
+  business: string;
+  title: string;
+  returnPath: string;
+};
 
-  // Letters, digits and hyphens only: Paystack rejects other characters in references.
+/** Picks the provider, records a pending payment, and returns the provider's checkout URL. */
+async function startCheckout(a: CheckoutArgs): Promise<string> {
+  const provider = providerFor(a.currency);
+  // Letters, digits and hyphens only: both providers accept this format for references.
   const reference = `zf-${randomBytes(12).toString("hex")}`;
+
+  let chargeCurrency = "NGN";
+  let ngnAmountMinor = 0;
+  let fx = { rate: 1, source: "direct", at: new Date() };
+
+  if (provider === "paystack") {
+    const q = await getRateToNgn(a.currency);
+    ngnAmountMinor = convertToNgnMinor(a.amountMinor, a.currency, q.rate);
+    if (ngnAmountMinor <= 0 || ngnAmountMinor > MAX_KOBO) {
+      throw new Error("Converted amount is out of range");
+    }
+    fx = { rate: q.rate, source: q.source, at: q.at };
+  } else {
+    chargeCurrency = a.currency;
+    if (a.amountMinor <= 0 || a.amountMinor > MAX_KOBO) throw new Error("Amount is out of range");
+  }
 
   const payment = await db.payment.create({
     data: {
-      userId: args.userId,
-      proposalId: args.proposalId,
-      invoiceId: args.invoiceId,
-      kind: args.kind,
+      userId: a.userId,
+      proposalId: a.proposalId,
+      invoiceId: a.invoiceId,
+      kind: a.kind,
       status: "PENDING",
-      currency: args.currency,
-      amountMinor: args.amountMinor,
+      provider,
+      chargeCurrency,
+      currency: a.currency,
+      amountMinor: a.amountMinor,
       ngnAmountMinor,
       fxRate: fx.rate.toFixed(6),
       fxRateSource: fx.source,
       fxRateAt: fx.at,
-      paystackReference: reference,
+      paystackReference: reference, // holds the reference for either provider
     },
   });
 
   try {
-    const init = await initializeTransaction({
-      email: args.email,
-      amountKobo: ngnAmountMinor,
-      reference,
-      callbackUrl: `${appUrl()}${args.callbackPath}`,
-      metadata: {
-        proposalId: args.proposalId,
-        invoiceId: args.invoiceId,
-        paymentId: payment.id,
-        kind: args.kind,
-      },
-    });
+    let url: string;
+    let accessCode: string | null = null;
+
+    if (provider === "flutterwave") {
+      const init = await initializeFlutterwave({
+        reference,
+        amount: fromMinor(a.amountMinor, a.currency),
+        currency: a.currency,
+        redirectUrl: `${appUrl()}${a.returnPath}`,
+        email: a.email,
+        name: a.clientName,
+        title: a.business,
+        description: a.title,
+      });
+      url = init.link;
+    } else {
+      const init = await initializeTransaction({
+        email: a.email,
+        amountKobo: ngnAmountMinor,
+        reference,
+        callbackUrl: `${appUrl()}${a.returnPath}`,
+        metadata: {
+          proposalId: a.proposalId,
+          invoiceId: a.invoiceId,
+          paymentId: payment.id,
+          kind: a.kind,
+        },
+      });
+      url = init.authorizationUrl;
+      accessCode = init.accessCode || null;
+    }
 
     await db.$transaction([
-      db.payment.update({ where: { id: payment.id }, data: { paystackAccessCode: init.accessCode } }),
+      db.payment.update({ where: { id: payment.id }, data: { paystackAccessCode: accessCode } }),
       db.payment.updateMany({
         where: {
-          proposalId: args.proposalId,
-          kind: args.kind,
-          invoiceId: args.invoiceId,
+          proposalId: a.proposalId,
+          kind: a.kind,
+          invoiceId: a.invoiceId,
           status: "PENDING",
           id: { not: payment.id },
         },
         data: { status: "ABANDONED" },
       }),
     ]);
-    return init.authorizationUrl;
+    return url;
   } catch (e) {
     await db.payment.update({ where: { id: payment.id }, data: { status: "FAILED" } });
     throw e;
   }
 }
 
-/** Returns Paystack's checkout URL, or null if the deposit is already paid. */
+/** Returns the checkout URL, or null if the deposit is already paid. */
 export async function createDepositCheckout(proposalId: string): Promise<string | null> {
-  const p = await db.proposal.findUnique({ where: { id: proposalId }, include: { client: true } });
+  const p = await db.proposal.findUnique({
+    where: { id: proposalId },
+    include: { client: true, user: { select: { businessName: true, name: true } } },
+  });
   if (!p || p.status !== "ACCEPTED") throw new Error("Proposal is not accepted");
 
   const alreadyPaid = await db.payment.findFirst({
@@ -104,13 +154,23 @@ export async function createDepositCheckout(proposalId: string): Promise<string 
     currency: p.currency,
     amountMinor: deposit,
     email: p.client.email,
-    callbackPath: `/p/${p.token}/paid`,
+    clientName: p.client.name,
+    business: p.user.businessName || p.user.name,
+    title: p.title,
+    returnPath: `/p/${p.token}/paid`,
   });
 }
 
-/** Returns Paystack's checkout URL, or null if the invoice is already paid. */
+/** Returns the checkout URL, or null if the invoice is already paid. */
 export async function createInvoiceCheckout(invoiceId: string): Promise<string | null> {
-  const inv = await db.invoice.findUnique({ where: { id: invoiceId }, include: { client: true } });
+  const inv = await db.invoice.findUnique({
+    where: { id: invoiceId },
+    include: {
+      client: true,
+      proposal: { select: { title: true } },
+      user: { select: { businessName: true, name: true } },
+    },
+  });
   if (!inv) throw new Error("Invoice not found");
   if (inv.status === "PAID") return null;
   if (inv.status !== "SENT" && inv.status !== "OVERDUE") throw new Error("Invoice is not payable");
@@ -130,23 +190,40 @@ export async function createInvoiceCheckout(invoiceId: string): Promise<string |
     currency: inv.currency,
     amountMinor: inv.amountMinor,
     email: inv.client.email,
-    callbackPath: `/i/${inv.token}/paid`,
+    clientName: inv.client.name,
+    business: inv.user.businessName || inv.user.name,
+    title: inv.proposal.title,
+    returnPath: `/i/${inv.token}/paid`,
   });
 }
 
 export type PaymentFacts = {
   reference: string;
-  amount: number; // kobo, as reported by Paystack
+  amount: number; // minor units of `currency`
   currency: string;
   channel: string | null;
   paidAt: string | null;
   gatewayResponse: string | null;
 };
 
-/** Safe to call many times (return page and webhook both use it). Only the first call records the payment. */
-export async function recordPaymentSuccess(
-  f: PaymentFacts,
-): Promise<"recorded" | "already" | "unknown" | "mismatch"> {
+export type RecordResult = "recorded" | "already" | "unknown" | "mismatch";
+
+async function ensureFeedbackLink(userId: string, proposalId: string): Promise<string | null> {
+  let fb = await db.feedback.findUnique({ where: { proposalId } });
+  if (!fb) {
+    try {
+      fb = await db.feedback.create({ data: { userId, proposalId, token: newToken() } });
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e;
+      fb = await db.feedback.findUnique({ where: { proposalId } });
+    }
+  }
+  if (!fb || fb.submittedAt) return null;
+  return `${appUrl()}/feedback/${fb.token}`;
+}
+
+/** Safe to call many times (return page and webhooks all use it). Only the first call records the payment. */
+export async function recordPaymentSuccess(f: PaymentFacts): Promise<RecordResult> {
   const pay = await db.payment.findUnique({
     where: { paystackReference: f.reference },
     include: {
@@ -154,7 +231,10 @@ export async function recordPaymentSuccess(
       user: {
         select: {
           email: true,
+          publicEmail: true,
+          secondaryEmail: true,
           businessName: true,
+          name: true,
           telegramChatId: true,
           notifyEmail: true,
           notifyTelegram: true,
@@ -164,10 +244,14 @@ export async function recordPaymentSuccess(
   });
   if (!pay) return "unknown";
 
-  if (f.currency !== "NGN" || f.amount !== pay.ngnAmountMinor) {
+  // What we asked the provider to charge: naira for Paystack, the client's own currency for direct charges.
+  const expectedCurrency = pay.chargeCurrency;
+  const expectedAmount = expectedCurrency === "NGN" ? pay.ngnAmountMinor : pay.amountMinor;
+  if (f.currency !== expectedCurrency || f.amount !== expectedAmount) {
     console.error("Payment amount mismatch", {
       reference: f.reference,
-      expected: pay.ngnAmountMinor,
+      expected: expectedAmount,
+      expectedCurrency,
       got: f.amount,
       currency: f.currency,
     });
@@ -218,17 +302,26 @@ export async function recordPaymentSuccess(
 
   after(async () => {
     try {
-      await notifyDepositPaid({
+      const feedbackUrl =
+        pay.kind === "BALANCE" && !duplicate
+          ? await ensureFeedbackLink(pay.userId, pay.proposalId)
+          : null;
+      await notifyPaymentReceived({
         owner: pay.user,
+        replyTo: contactEmails(pay.user)[0],
         kind: pay.kind,
         clientName: pay.proposal.client.name,
         clientEmail: pay.proposal.client.email,
         proposalTitle: pay.proposal.title,
         currency: pay.currency,
         amountMinor: pay.amountMinor,
+        chargeCurrency: pay.chargeCurrency,
         ngnAmountMinor: pay.ngnAmountMinor,
         channel: f.channel,
+        provider: pay.provider,
         duplicate,
+        supportUntil: pay.kind === "BALANCE" ? new Date(paidAt.getTime() + SUPPORT_DAYS * DAY) : null,
+        feedbackUrl,
       });
     } catch (e) {
       console.error("Payment notification failed", e);
@@ -236,4 +329,39 @@ export async function recordPaymentSuccess(
   });
 
   return "recorded";
+}
+
+/** Asks the right provider whether this payment succeeded, and records it if so. Used by return pages and webhooks. */
+export async function confirmPaymentByReference(
+  reference: string,
+): Promise<RecordResult | "pending"> {
+  const pay = await db.payment.findUnique({
+    where: { paystackReference: reference },
+    select: { provider: true },
+  });
+  if (!pay) return "unknown";
+
+  if (pay.provider === "flutterwave") {
+    const v = await verifyFlutterwaveByRef(reference);
+    if (!v || v.status !== "successful") return "pending";
+    return recordPaymentSuccess({
+      reference,
+      amount: toMinor(Number(v.amount), v.currency),
+      currency: v.currency,
+      channel: v.payment_type ?? null,
+      paidAt: v.created_at ?? null,
+      gatewayResponse: v.processor_response ?? null,
+    });
+  }
+
+  const v = await verifyTransaction(reference);
+  if (v.status !== "success") return "pending";
+  return recordPaymentSuccess({
+    reference: v.reference,
+    amount: v.amount,
+    currency: v.currency,
+    channel: v.channel,
+    paidAt: v.paid_at,
+    gatewayResponse: v.gateway_response,
+  });
 }

@@ -7,6 +7,7 @@ import { formatMoney, splitDeposit } from "@/lib/money";
 import { contactEmails } from "@/lib/contact";
 import { ProposalView } from "@/components/proposal/proposal-view";
 import type { ProposalContent } from "@/lib/proposal/content";
+import { chargedInNaira } from "@/lib/payment-provider";
 
 export const instant = false;
 
@@ -76,10 +77,16 @@ export default async function PublicProposalPage({
           Accepting reserves your spot. Next you will pay the {p.depositPercent}% deposit (
           {formatMoney(deposit, p.currency)}).
         </p>
-        {p.currency !== "NGN" && (
+        {p.currency !== "NGN" && chargedInNaira(p.currency) && (
           <p className="mt-1 text-xs text-gray-500">
-            Payments are processed in Nigerian naira at the current exchange rate. Paystack&apos;s
-            checkout shows the exact naira amount before you confirm.
+            Payments are processed in Nigerian naira at the current exchange rate. The checkout shows
+            the exact naira amount before you confirm.
+          </p>
+        )}
+        {p.currency !== "NGN" && !chargedInNaira(p.currency) && (
+          <p className="mt-1 text-xs text-gray-500">
+            You will pay in {p.currency}. If your card is in a different currency, your bank may apply
+            its own conversion.
           </p>
         )}
         <div className="mt-4 flex flex-wrap gap-3">

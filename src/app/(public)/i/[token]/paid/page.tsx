@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
-import { verifyTransaction } from "@/server/services/paystack";
-import { recordPaymentSuccess } from "@/server/services/payments";
+import { confirmPaymentByReference } from "@/server/services/payments";
 
 export const instant = false;
 
@@ -12,11 +11,11 @@ export default async function InvoicePaidReturnPage({
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ reference?: string; trxref?: string }>;
+  searchParams: Promise<{ reference?: string; trxref?: string; tx_ref?: string }>;
 }) {
   const { token } = await params;
   const sp = await searchParams;
-  const reference = sp.reference || sp.trxref || "";
+  const reference = sp.reference || sp.trxref || sp.tx_ref || "";
 
   if (reference) {
     // Only act on a reference that belongs to this invoice.
@@ -26,17 +25,7 @@ export default async function InvoicePaidReturnPage({
     });
     if (pay?.invoice?.token === token) {
       try {
-        const v = await verifyTransaction(reference);
-        if (v.status === "success") {
-          await recordPaymentSuccess({
-            reference: v.reference,
-            amount: v.amount,
-            currency: v.currency,
-            channel: v.channel,
-            paidAt: v.paid_at,
-            gatewayResponse: v.gateway_response,
-          });
-        }
+        await confirmPaymentByReference(reference);
       } catch (e) {
         console.error("Invoice payment verification failed:", e);
       }

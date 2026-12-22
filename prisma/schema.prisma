@@ -276,8 +276,10 @@ model Payment {
   invoiceId  String?
   invoice    Invoice? @relation(fields: [invoiceId], references: [id])
 
-  kind   PaymentKind
-  status PaymentStatus @default(PENDING)
+  kind           PaymentKind
+  status         PaymentStatus @default(PENDING)
+  provider       String        @default("paystack")
+  chargeCurrency String        @default("NGN")
 
   // What the client saw
   currency    String

@@ -1,6 +1,7 @@
 // Change these two lines to rename or re-time invoices.
 export const INVOICE_PREFIX = "ZD";
 export const DEFAULT_DUE_DAYS = 0;
+export const SUPPORT_DAYS = 30;
 
 
 export type InvoiceDisplayStatus = "DRAFT" | "DUE" | "OVERDUE" | "PAID" | "VOID";

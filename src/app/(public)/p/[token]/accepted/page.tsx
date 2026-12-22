@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { formatMoney, splitDeposit } from "@/lib/money";
+import { contactEmails } from "@/lib/contact";
+import { chargedInNaira, providerFor, providerName } from "@/lib/payment-provider";
 
 export const instant = false;
 
@@ -20,7 +22,9 @@ export default async function AcceptedPage({
   const p = await db.proposal.findUnique({
     where: { token },
     include: {
-      user: { select: { email: true, businessName: true, name: true } },
+      user: {
+        select: { email: true, publicEmail: true, secondaryEmail: true, businessName: true, name: true },
+      },
       payments: {
         where: { kind: "DEPOSIT", status: "SUCCESS" },
         orderBy: { paidAt: "desc" },
@@ -34,6 +38,8 @@ export default async function AcceptedPage({
   const { deposit, balance } = splitDeposit(p.totalMinor, p.depositPercent);
   const paid = p.payments[0];
   const contact = p.user.businessName || p.user.name;
+  const emails = contactEmails(p.user);
+  const naira = chargedInNaira(p.currency);
 
   return (
     <main className="mx-auto max-w-lg p-6 pb-16">
@@ -52,9 +58,9 @@ export default async function AcceptedPage({
             Paid ({p.depositPercent}% deposit)
           </p>
           <p className="mt-1 text-2xl font-semibold">{formatMoney(paid.amountMinor, paid.currency)}</p>
-          {paid.currency !== "NGN" && (
+          {paid.chargeCurrency === "NGN" && paid.currency !== "NGN" && (
             <p className="mt-1 text-sm text-gray-700">
-              Charged as {formatMoney(paid.ngnAmountMinor, "NGN")} through Paystack.
+              Charged as {formatMoney(paid.ngnAmountMinor, "NGN")} through {providerName(paid.provider)}.
             </p>
           )}
           <p className="mt-3 text-sm text-gray-700">
@@ -72,7 +78,7 @@ export default async function AcceptedPage({
           {error && (
             <p className="mt-3 rounded-md bg-red-50 p-3 text-sm text-red-700">
               We couldn&apos;t start the payment just now. Please try again in a moment, or contact{" "}
-              {p.user.email}.
+              {emails.join(" or ")}.
             </p>
           )}
           {process.env.NODE_ENV !== "production" && error && error !== "1" && (
@@ -88,15 +94,18 @@ export default async function AcceptedPage({
           </form>
 
           <p className="mt-3 text-xs text-gray-500">
-            You will be taken to Paystack&apos;s secure checkout. Card payments (including virtual
-            cards) and the other options Paystack offers appear there.
-            {p.currency !== "NGN" &&
+            You will be taken to {providerName(providerFor(p.currency))}&apos;s secure checkout. Card
+            payments (including virtual cards) and the other options offered there appear on that
+            page.
+            {p.currency !== "NGN" && naira &&
               " Payments are processed in Nigerian naira at the current exchange rate, and the checkout shows the exact naira amount before you confirm."}
+            {p.currency !== "NGN" && !naira &&
+              ` You will pay in ${p.currency}. If your card is in a different currency, your bank may apply its own conversion.`}
           </p>
         </div>
       )}
 
-      {p.currency !== "NGN" && (
+      {p.currency !== "NGN" && naira && (
         <p className="mt-4 text-xs text-gray-400">
           Exchange rates by{" "}
           <a href="https://www.exchangerate-api.com" className="underline">

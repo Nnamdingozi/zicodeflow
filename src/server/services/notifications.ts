@@ -252,3 +252,42 @@ export async function notifyDepositPaid(args: {
 
   await Promise.allSettled(tasks);
 }
+export async function notifyFeedbackReceived(args: {
+  owner: OwnerForNotify;
+  clientName: string;
+  proposalTitle: string;
+  rating: number;
+  comment: string;
+  canPublish: boolean;
+}) {
+  const { owner, clientName, proposalTitle, rating, comment, canPublish } = args;
+  const tasks: Promise<unknown>[] = [];
+
+  if (owner.notifyTelegram && owner.telegramChatId) {
+    const lines = [
+      `<b>New feedback received</b>`,
+      "",
+      `<b>Client:</b> ${hTg(clip(clientName, 100))}`,
+      `<b>Project:</b> ${hTg(clip(proposalTitle, 150))}`,
+      `<b>Rating:</b> ${rating}/5`,
+    ];
+    if (comment) lines.push(`<b>Comment:</b> ${hTg(clip(comment, 600))}`);
+    lines.push(`<b>Testimonial OK:</b> ${canPublish ? "yes" : "no"}`);
+    tasks.push(sendTelegram(owner.telegramChatId, lines.join("\n")));
+  }
+
+  if (owner.notifyEmail) {
+    const body = `<p style="font-size:14px;line-height:1.6"><strong>${hEmail(clientName)}</strong> rated <em>${hEmail(proposalTitle)}</em> <strong>${rating}/5</strong>.</p>
+      ${comment ? `<p style="font-size:14px;line-height:1.6">${hEmail(comment).replace(/\r?\n/g, "<br>")}</p>` : ""}
+      <p style="font-size:14px;line-height:1.6">Permission to quote as a testimonial: <strong>${canPublish ? "yes" : "no"}</strong></p>`;
+    tasks.push(
+      sendEmail({
+        to: owner.email,
+        subject: `New feedback: ${rating}/5 from ${clientName}`,
+        html: layout("New feedback received", body),
+      }),
+    );
+  }
+
+  await Promise.allSettled(tasks);
+}

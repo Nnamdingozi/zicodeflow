@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { canEmailClients, ctaButton, escapeHtml as h, layout, sendEmail } from "@/lib/email";
 import { formatMoney, splitDeposit } from "@/lib/money";
 import { contactEmails } from "@/lib/contact";
+import { feedbackCopy } from "@/lib/feedback-copy";
+import { newToken } from "@/lib/tokens";
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_PER_RUN = 25;
@@ -39,7 +41,13 @@ type Candidate = {
   html: string;
   fromName: string;
   replyTo: string;
+  /** Runs after the reminder is claimed and before it is sent. */
+  prepare?: () => Promise<void>;
 };
+
+function isUniqueViolation(e: unknown) {
+  return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
+}
 
 function candidate(a: {
   key: string;
@@ -55,6 +63,7 @@ function candidate(a: {
   details?: [string, string][];
   url: string;
   cta: string;
+  prepare?: () => Promise<void>;
 }): Candidate {
   const first = a.client.name.split(" ")[0] || a.client.name;
   const paras = a.paragraphs
@@ -86,6 +95,7 @@ function candidate(a: {
     html: layout(a.subject, body),
     fromName: a.owner.businessName || a.owner.name,
     replyTo: contactEmails(a.owner)[0],
+    prepare: a.prepare,
   };
 }
 
@@ -222,7 +232,7 @@ async function collect(userId?: string): Promise<Candidate[]> {
     }
   }
 
-  // ── Invoices ──
+  // ── Unpaid invoices ──
   const invoices = await db.invoice.findMany({
     where: { ...scope, status: { in: ["SENT", "OVERDUE"] }, sentAt: { gt: ago(40) } },
     include: { client: true, user: { select: ownerSelect }, proposal: { select: { title: true } } },
@@ -277,11 +287,85 @@ async function collect(userId?: string): Promise<Candidate[]> {
     }
   }
 
-  return out;
-}
+  // ── Feedback requests: 3 days after the final invoice is paid ──
+  const paidInvoices = await db.invoice.findMany({
+    where: {
+      ...scope,
+      kind: "BALANCE",
+      status: "PAID",
+      paidAt: { lte: ago(3), gt: ago(14) },
+    },
+    include: {
+      client: true,
+      user: { select: ownerSelect },
+      proposal: {
+        select: { id: true, title: true, feedback: { select: { token: true, submittedAt: true } } },
+      },
+    },
+  });
 
-function isUniqueViolation(e: unknown) {
-  return typeof e === "object" && e !== null && (e as { code?: string }).code === "P2002";
+  for (const inv of paidInvoices) {
+    const fb = inv.proposal.feedback;
+    if (fb?.submittedAt) continue;
+    const token = fb?.token ?? newToken();
+    const first = inv.client.name.split(" ")[0] || inv.client.name;
+    const copy = feedbackCopy("request", { title: inv.proposal.title, first });
+    const proposalId = inv.proposal.id;
+    const ownerId = inv.userId;
+
+    out.push(
+      candidate({
+        userId: ownerId,
+        proposalId,
+        owner: inv.user,
+        client: inv.client,
+        key: `feedback_request:${proposalId}`,
+        type: "feedback_request",
+        label: `Feedback request: ${inv.client.name}`,
+        subject: copy.subject,
+        paragraphs: copy.paragraphs,
+        url: `${base}/feedback/${token}`,
+        cta: copy.cta,
+        prepare: async () => {
+          if (fb) return;
+          try {
+            await db.feedback.create({ data: { userId: ownerId, proposalId, token } });
+          } catch (e) {
+            if (!isUniqueViolation(e)) throw e;
+          }
+        },
+      }),
+    );
+  }
+
+  // ── One feedback reminder, 5 days after the request ──
+  const pendingFeedback = await db.feedback.findMany({
+    where: { ...scope, submittedAt: null, requestedAt: { lte: ago(5), gt: ago(14) } },
+    include: { proposal: { include: { client: true, user: { select: ownerSelect } } } },
+  });
+
+  for (const fb of pendingFeedback) {
+    const p = fb.proposal;
+    const first = p.client.name.split(" ")[0] || p.client.name;
+    const copy = feedbackCopy("reminder", { title: p.title, first });
+    out.push(
+      candidate({
+        userId: fb.userId,
+        proposalId: p.id,
+        owner: p.user,
+        client: p.client,
+        key: `feedback_reminder:${p.id}`,
+        type: "feedback_reminder",
+        label: `Feedback reminder: ${p.client.name}`,
+        subject: copy.subject,
+        paragraphs: copy.paragraphs,
+        url: `${base}/feedback/${fb.token}`,
+        cta: copy.cta,
+      }),
+    );
+  }
+
+  return out;
 }
 
 function sendProblem(): string | null {
@@ -322,7 +406,9 @@ export async function runReminders(opts: { dryRun: boolean; userId?: string }): 
   if (opts.dryRun) {
     return { dryRun: true, items, sent: 0, failed: 0, skipped: 0, warning: problem };
   }
-  if (problem) return { dryRun: false, items, sent: 0, failed: 0, skipped: fresh.length, warning: problem };
+  if (problem) {
+    return { dryRun: false, items, sent: 0, failed: 0, skipped: fresh.length, warning: problem };
+  }
 
   let sent = 0;
   let failed = 0;
@@ -348,6 +434,17 @@ export async function runReminders(opts: { dryRun: boolean; userId?: string }): 
         continue;
       }
       throw e;
+    }
+
+    try {
+      await c.prepare?.();
+    } catch (e) {
+      await db.automationRun.updateMany({
+        where: { dedupeKey: c.key },
+        data: { status: "FAILED", error: String(e).slice(0, 500) },
+      });
+      failed++;
+      continue;
     }
 
     const res = await sendEmail({

@@ -1,12 +1,15 @@
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
-import { invoiceDisplayStatus } from "@/lib/invoice";
+import { invoiceDisplayStatus, SUPPORT_DAYS } from "@/lib/invoice";
 import { contactEmails } from "@/lib/contact";
+import { chargedInNaira, providerFor, providerName } from "@/lib/payment-provider";
 
 export const instant = false;
 
 export const metadata = { title: "Invoice", robots: { index: false, follow: false } };
+
+const DAY = 24 * 60 * 60 * 1000;
 
 const dateLong = (d: Date) =>
   d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -55,6 +58,8 @@ export default async function PublicInvoicePage({
   const emails = contactEmails(inv.user);
   const depositPart = inv.proposal.totalMinor - inv.amountMinor;
   const payable = status === "DUE" || status === "OVERDUE";
+  const naira = chargedInNaira(inv.currency);
+  const supportUntil = inv.paidAt ? new Date(inv.paidAt.getTime() + SUPPORT_DAYS * DAY) : null;
 
   return (
     <main className="mx-auto max-w-2xl px-6 py-10 text-gray-900">
@@ -117,13 +122,22 @@ export default async function PublicInvoicePage({
 
       {status === "PAID" && (
         <div className="mt-8 rounded-lg border border-green-200 bg-green-50 p-5">
-          <p className="font-medium text-green-800">Paid in full. Thank you!</p>
+          <span className="inline-block rounded-full bg-green-700 px-3 py-1 text-xs font-medium uppercase tracking-wide text-white">
+            Paid in full
+          </span>
+          <p className="mt-3 font-medium text-green-900">Thank you!</p>
           <p className="mt-1 text-sm text-gray-700">
             {inv.paidAt ? `Received on ${dateLong(inv.paidAt)}. ` : ""}
-            {paid && paid.currency !== "NGN"
-              ? `Charged as ${formatMoney(paid.ngnAmountMinor, "NGN")} through Paystack.`
+            {paid && paid.chargeCurrency === "NGN" && paid.currency !== "NGN"
+              ? `Charged as ${formatMoney(paid.ngnAmountMinor, "NGN")} through ${providerName(paid.provider)}.`
               : ""}
           </p>
+          {supportUntil && (
+            <p className="mt-3 text-sm text-gray-700">
+              Your {SUPPORT_DAYS} days of free email support run until {dateLong(supportUntil)}.
+              Email {emails.join(" or ")} any time.
+            </p>
+          )}
         </div>
       )}
 
@@ -160,15 +174,18 @@ export default async function PublicInvoicePage({
           </form>
 
           <p className="mt-3 text-xs text-gray-500">
-            You will be taken to Paystack&apos;s secure checkout. Card payments (including virtual
-            cards) and the other options Paystack offers appear there.
-            {inv.currency !== "NGN" &&
+            You will be taken to {providerName(providerFor(inv.currency))}&apos;s secure checkout.
+            Card payments (including virtual cards) and the other options offered there appear on
+            that page.
+            {inv.currency !== "NGN" && naira &&
               " Payments are processed in Nigerian naira at the current exchange rate, and the checkout shows the exact naira amount before you confirm."}
+            {inv.currency !== "NGN" && !naira &&
+              ` You will pay in ${inv.currency}. If your card is in a different currency, your bank may apply its own conversion.`}
           </p>
         </div>
       )}
 
-      {inv.currency !== "NGN" && (
+      {inv.currency !== "NGN" && naira && (
         <p className="mt-4 text-xs text-gray-400">
           Exchange rates by{" "}
           <a href="https://www.exchangerate-api.com" className="underline">

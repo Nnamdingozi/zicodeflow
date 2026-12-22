@@ -12,6 +12,7 @@ import { FeeEditor } from "@/components/proposal/fee-editor";
 import { CopyLinkButton } from "@/components/copy-link-button";
 import { SendEmailButton } from "@/components/send-email-button";
 import type { ProposalContent } from "@/lib/proposal/content";
+import { FeedbackPanel } from "@/components/feedback-panel";
 
 export const instant = false;
 
@@ -148,9 +149,11 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
               {depositPaid ? (
                 <p className="mt-1">
                   Deposit paid: {formatMoney(depositPaid.amountMinor, depositPaid.currency)}
-                  {depositPaid.currency !== "NGN" &&
+                  {depositPaid.chargeCurrency === "NGN" &&
+                    depositPaid.currency !== "NGN" &&
                     ` (charged ${formatMoney(depositPaid.ngnAmountMinor, "NGN")} at ${Number(depositPaid.fxRate).toFixed(2)} NGN per ${depositPaid.currency})`}
-                  {depositPaid.channel ? ` via ${depositPaid.channel}` : ""}.
+                  {depositPaid.channel ? ` via ${depositPaid.channel}` : ""}
+                  {` · ${depositPaid.provider === "flutterwave" ? "Flutterwave" : "Paystack"}`}.
                 </p>
               ) : depositPending ? (
                 <p className="mt-1">Deposit payment started but not completed yet.</p>
@@ -232,6 +235,8 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
           )}
         </div>
       </div>
+
+      <FeedbackPanel proposalId={p.id} userId={user.id} />
 
       <ProposalView
         data={{
