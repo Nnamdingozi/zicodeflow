@@ -46,70 +46,89 @@ export default async function PaymentSettingsPage() {
     where: { id: user.id },
     select: {
       bankAccounts: true,
-      bankInstructions: true,
       cryptoWallets: true,
     },
   });
 
+  // Safely convert stored bank accounts into form values.
   const bankAccounts: Record<string, string> = {};
 
-  const savedAccounts = u?.bankAccounts;
-
   if (
-    savedAccounts &&
-    typeof savedAccounts === "object" &&
-    !Array.isArray(savedAccounts)
+    u?.bankAccounts &&
+    typeof u.bankAccounts === "object" &&
+    !Array.isArray(u.bankAccounts)
   ) {
-    for (const [currency, instructions] of Object.entries(
-      savedAccounts,
+    for (const [currency, value] of Object.entries(
+      u.bankAccounts,
     )) {
-      if (typeof instructions === "string") {
-        bankAccounts[currency] = instructions;
+      if (typeof value === "string") {
+        bankAccounts[currency] = value;
       }
     }
   }
 
   return (
-    <main className="mx-auto max-w-2xl p-6">
+    <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
       <Link
         href="/dashboard"
         className="text-sm text-gray-500 hover:underline"
       >
-        Back to dashboard
+        ← Back to dashboard
       </Link>
 
-      <h1 className="mt-3 text-2xl font-semibold">
-        Payment settings
-      </h1>
+      <header className="mt-5">
+        <h1 className="text-3xl font-semibold tracking-tight">
+          Payment settings
+        </h1>
 
-      <p className="mt-2 text-sm text-gray-600">
-        Online payments are processed through your
-        configured payment provider. Bank transfers
-        and stablecoin payments are confirmed manually
-        once the funds have arrived.
-      </p>
+        <p className="mt-3 text-sm leading-relaxed text-gray-600">
+          Configure your preferred receiving accounts and
+          alternative payment methods. Your clients will
+          automatically see the payment options available
+          for their proposal or invoice currency.
+        </p>
+      </header>
 
-      {u?.bankInstructions && (
-        <details className="mt-4 rounded-md border p-3 text-sm">
-          <summary className="cursor-pointer font-medium">
-            Previously saved bank instructions
-          </summary>
+      <div className="mt-6 rounded-lg border bg-gray-50 p-5">
+        <h2 className="font-semibold">
+          How payments work
+        </h2>
 
-          <p className="mt-2 text-xs text-gray-500">
-            Copy these details into the appropriate
-            currency sections below.
-          </p>
+        <ul className="mt-3 list-disc space-y-2 pl-5 text-sm leading-relaxed text-gray-600">
+          <li>
+            Online payments are processed securely through
+            the configured payment provider.
+          </li>
 
-          <p className="mt-2 whitespace-pre-wrap">
-            {u.bankInstructions}
-          </p>
-        </details>
-      )}
+          <li>
+            Bank transfer instructions are displayed only
+            when a matching currency account is configured.
+          </li>
 
-      <PaymentSettingsForm
-        bankAccounts={bankAccounts}
-        cryptoWallets={u?.cryptoWallets ?? ""}
-      />
+          <li>
+            Stablecoin wallets are available for USD
+            proposals and invoices only.
+          </li>
+
+          <li>
+            If no alternative payment method is configured,
+            clients can still use online checkout.
+          </li>
+
+          <li>
+            Manual payments must be verified before selecting
+            <strong> Mark as received </strong>
+            in your dashboard.
+          </li>
+        </ul>
+      </div>
+
+      <section className="mt-8 w-full">
+        <PaymentSettingsForm
+          bankAccounts={bankAccounts}
+          cryptoWallets={u?.cryptoWallets ?? ""}
+        />
+      </section>
     </main>
   );
 }
