@@ -34,7 +34,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { confirmPaymentByReference } from "@/server/services/payments";
 
-export const runtime = "nodejs";
 
 function safeEqual(a: string, b: string) {
   const x = Buffer.from(a);

@@ -45,7 +45,6 @@
 import { confirmPaymentByReference } from "@/server/services/payments";
 import { verifyLegacySignature, verifyPaystackSignature } from "@/lib/paystack-signature";
 
-export const runtime = "nodejs";
 
 export async function POST(req: Request) {
   const raw = Buffer.from(await req.arrayBuffer());
