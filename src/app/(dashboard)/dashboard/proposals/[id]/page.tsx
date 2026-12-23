@@ -11,10 +11,9 @@ import { ProposalView } from "@/components/proposal/proposal-view";
 import { FeeEditor } from "@/components/proposal/fee-editor";
 import { CopyLinkButton } from "@/components/copy-link-button";
 import { SendEmailButton } from "@/components/send-email-button";
-import type { ProposalContent } from "@/lib/proposal/content";
 import { FeedbackPanel } from "@/components/feedback-panel";
-
 import { ManualPaymentPanel } from "@/components/manual-payment-panel";
+import type { ProposalContent } from "@/lib/proposal/content";
 
 export const instant = false;
 
@@ -29,6 +28,8 @@ const STATUS_LABEL: Record<string, string> = {
   DECLINED: "Declined",
   EXPIRED: "Expired",
 };
+
+const noteOf = (raw: unknown) => ((raw as { note?: string } | null)?.note ?? null) || null;
 
 export default async function ProposalPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser();
@@ -46,13 +47,23 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
   });
   if (!p) notFound();
 
-  // const baseUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
+  const baseUrl = (process.env.APP_URL ?? "").replace(/\/$/, "");
   const mainFee = p.items[0] ? fromMinor(p.items[0].unitMinor, p.currency) : 0;
   const isDraft = p.status === "DRAFT";
   const depositPaid = p.payments.find((x) => x.kind === "DEPOSIT" && x.status === "SUCCESS");
   const depositPending = p.payments.find((x) => x.kind === "DEPOSIT" && x.status === "PENDING");
-  const { balance } = splitDeposit(p.totalMinor, p.depositPercent);
+  const { deposit, balance } = splitDeposit(p.totalMinor, p.depositPercent);
   const activeInvoice = p.invoices.find((i) => i.kind === "BALANCE" && i.status !== "VOID");
+
+  // Payments the client says they made by bank transfer or stablecoin, waiting for you to confirm.
+  const reportedDeposit = p.payments.find(
+    (x) => x.provider === "manual" && x.status === "PENDING" && x.kind === "DEPOSIT",
+  );
+  const reportedInvoice = activeInvoice
+    ? p.payments.find(
+        (x) => x.provider === "manual" && x.status === "PENDING" && x.invoiceId === activeInvoice.id,
+      )
+    : undefined;
 
   const [proposalEmail, invoiceEmail] = await Promise.all([
     db.automationRun.findFirst({
@@ -81,7 +92,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
               <span className="rounded-full border px-2 py-0.5 text-xs">
                 {STATUS_LABEL[p.status] ?? p.status}
               </span>
-              {!isDraft && <CopyLinkButton token={p.token} />}
+              {!isDraft && <CopyLinkButton token={p.token} baseUrl={baseUrl} />}
             </div>
           </div>
 
@@ -117,9 +128,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
               </form>
             </>
           ) : (
-            <p className="text-xs text-gray-500">
-              Published. Use Copy link, or email it below.
-            </p>
+            <p className="text-xs text-gray-500">Published. Use Copy link, or email it below.</p>
           )}
 
           {(isDraft || p.status === "SENT" || p.status === "VIEWED") && p.totalMinor > 0 && (
@@ -158,7 +167,11 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
                   {` · ${depositPaid.provider === "flutterwave" ? "Flutterwave" : depositPaid.provider === "manual" ? "marked received manually" : "Paystack"}`}.
                 </p>
               ) : depositPending ? (
-                <p className="mt-1">Deposit payment started but not completed yet.</p>
+                <p className="mt-1">
+                  {reportedDeposit
+                    ? "The client reported a deposit payment. Confirm it below once it arrives."
+                    : "Deposit payment started but not completed yet."}
+                </p>
               ) : (
                 <p className="mt-1">Waiting for the client to pay the deposit.</p>
               )}
@@ -182,7 +195,7 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
                     {activeInvoice.paidAt ? ` · paid ${dateLong(activeInvoice.paidAt)}` : ""}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                  <CopyLinkButton token={activeInvoice.token} base="i" />
+                    <CopyLinkButton token={activeInvoice.token} base="i" baseUrl={baseUrl} />
                     {activeInvoice.status !== "PAID" && (
                       <form action={voidInvoice}>
                         <input type="hidden" name="invoiceId" value={activeInvoice.id} />
@@ -224,11 +237,13 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
             </div>
           )}
 
-{p.status === "ACCEPTED" && !depositPaid && (
+          {p.status === "ACCEPTED" && !depositPaid && (
             <ManualPaymentPanel
               proposalId={p.id}
               invoiceId={null}
-              label={`Received the deposit (${formatMoney(splitDeposit(p.totalMinor, p.depositPercent).deposit, p.currency)}) by bank transfer or stablecoin?`}
+              label={`Received the deposit (${formatMoney(deposit, p.currency)}) by bank transfer or stablecoin?`}
+              reportedMethod={reportedDeposit?.channel ?? null}
+              reportedNote={noteOf(reportedDeposit?.rawEvent)}
             />
           )}
           {p.status === "ACCEPTED" && depositPaid && activeInvoice && activeInvoice.status !== "PAID" && (
@@ -236,6 +251,8 @@ export default async function ProposalPage({ params }: { params: Promise<{ id: s
               proposalId={p.id}
               invoiceId={activeInvoice.id}
               label={`Received the final payment (${formatMoney(activeInvoice.amountMinor, activeInvoice.currency)}) another way?`}
+              reportedMethod={reportedInvoice?.channel ?? null}
+              reportedNote={noteOf(reportedInvoice?.rawEvent)}
             />
           )}
 

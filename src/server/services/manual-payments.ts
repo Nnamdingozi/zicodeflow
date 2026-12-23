@@ -51,31 +51,49 @@ export async function recordManualPayment(
 
   if (amountMinor <= 0) return fail("The amount is zero.");
 
-  // Any online payment still waiting for this item is no longer needed.
+  // If the client already reported paying, confirm that same record; otherwise start a new one.
+  const declared = await db.payment.findFirst({
+    where: { proposalId, kind, invoiceId, status: "PENDING", provider: "manual" },
+    orderBy: { createdAt: "desc" },
+  });
+
+  // Any other payment still waiting for this item is no longer needed.
   await db.payment.updateMany({
-    where: { proposalId, kind, invoiceId, status: "PENDING" },
+    where: {
+      proposalId,
+      kind,
+      invoiceId,
+      status: "PENDING",
+      ...(declared ? { id: { not: declared.id } } : {}),
+    },
     data: { status: "ABANDONED" },
   });
 
-  const reference = `manual-${randomBytes(8).toString("hex")}`;
-  await db.payment.create({
-    data: {
-      userId,
-      proposalId,
-      invoiceId,
-      kind,
-      status: "PENDING",
-      provider: "manual",
-      chargeCurrency: currency,
-      currency,
-      amountMinor,
-      ngnAmountMinor: currency === "NGN" ? amountMinor : 0,
-      fxRate: "1.000000",
-      fxRateSource: "manual",
-      fxRateAt: new Date(),
-      paystackReference: reference,
-    },
-  });
+  let reference: string;
+  if (declared) {
+    reference = declared.paystackReference;
+    await db.payment.update({ where: { id: declared.id }, data: { channel } });
+  } else {
+    reference = `manual-${randomBytes(8).toString("hex")}`;
+    await db.payment.create({
+      data: {
+        userId,
+        proposalId,
+        invoiceId,
+        kind,
+        status: "PENDING",
+        provider: "manual",
+        chargeCurrency: currency,
+        currency,
+        amountMinor,
+        ngnAmountMinor: currency === "NGN" ? amountMinor : 0,
+        fxRate: "1.000000",
+        fxRateSource: "manual",
+        fxRateAt: new Date(),
+        paystackReference: reference,
+      },
+    });
+  }
 
   const r = await recordPaymentSuccess({
     reference,
