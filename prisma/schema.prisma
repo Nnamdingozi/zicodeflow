@@ -68,6 +68,7 @@ model User {
   publicEmail      String?
   secondaryEmail   String?
   bankInstructions String?
+  bankAccounts     Json?
   cryptoWallets    String?
 
   sessions Session[]
