@@ -222,6 +222,8 @@
 // }
 
 
+
+import Image from "next/image";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
@@ -237,6 +239,7 @@ import {
   providerName,
 } from "@/lib/payment-provider";
 import { PaymentMethodPicker } from "@/components/payment-method-picker";
+import { PublicHeader } from "@/components/public-header";
 
 export const instant = false;
 
@@ -342,8 +345,7 @@ export default async function PublicInvoicePage({
     providerFor(inv.currency),
   );
 
-  // Retrieve only the bank account matching
-  // the invoice currency.
+  // Retrieve only the bank account matching the invoice currency.
   const bankAccounts = inv.user.bankAccounts;
 
   let bankInstructions: string | null = null;
@@ -363,8 +365,7 @@ export default async function PublicInvoicePage({
     }
   }
 
-  // Stablecoin payments are available only
-  // for USD invoices.
+  // Stablecoin payments are available only for USD invoices.
   const wallets =
     currency === "USD"
       ? parseWallets(inv.user.cryptoWallets).wallets
@@ -381,6 +382,9 @@ export default async function PublicInvoicePage({
 
   return (
     <main className="mx-auto max-w-2xl px-6 py-10 text-gray-900">
+      {/* Business header image */}
+      <PublicHeader className="max-w-2xl" />
+
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-sm uppercase tracking-wide text-gray-500">
@@ -514,9 +518,8 @@ export default async function PublicInvoicePage({
 
           {supportUntil && (
             <p className="mt-3 text-sm text-gray-700">
-              Your {SUPPORT_DAYS} days of free email
-              support run until {dateLong(supportUntil)}.
-              Email {emails.join(" or ")} any time.
+              Your {SUPPORT_DAYS} days of free email support run until{" "}
+              {dateLong(supportUntil)}. Email {emails.join(" or ")} any time.
             </p>
           )}
         </div>
@@ -525,8 +528,7 @@ export default async function PublicInvoicePage({
       {status === "VOID" && (
         <div className="mt-8 rounded-lg border bg-gray-50 p-5 text-sm text-gray-700">
           This invoice has been cancelled. Please contact{" "}
-          {business} at {emails.join(" or ")} if you have
-          any questions.
+          {business} at {emails.join(" or ")} if you have any questions.
         </div>
       )}
 
@@ -534,16 +536,14 @@ export default async function PublicInvoicePage({
         <div className="mt-8 rounded-lg border p-5">
           {status === "OVERDUE" && (
             <p className="mb-3 text-sm font-medium text-red-700">
-              This invoice is past its due date. You can
-              still pay it below.
+              This invoice is past its due date. You can still pay it below.
             </p>
           )}
 
           {error && (
             <p className="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700">
-              We couldn&apos;t start the payment just now.
-              Please try again in a moment, or contact{" "}
-              {emails.join(" or ")}.
+              We couldn&apos;t start the payment just now. Please try again in a
+              moment, or contact {emails.join(" or ")}.
             </p>
           )}
 
